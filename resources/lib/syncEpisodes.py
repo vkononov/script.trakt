@@ -520,6 +520,10 @@ class SyncEpisodes:
             )
             total = len(traktShowsUpdate["shows"])
             updated = 0
+            progress_message = (
+                kodiUtilities.getString(32193)
+                or "Updating watched status for %i of %i shows on Trakt"
+            )
             for chunk in utilities.chunks(traktShowsUpdate["shows"], 50):
                 if self.sync.IsCanceled():
                     return
@@ -527,7 +531,7 @@ class SyncEpisodes:
                 updated += len(chunk)
                 self.sync.UpdateProgress(
                     int(fromPercent + updated / total * (toPercent - fromPercent)),
-                    line2=kodiUtilities.getString(32193) % (updated, total),
+                    line2=progress_message % (updated, total),
                 )
 
             self.sync.UpdateProgress(
