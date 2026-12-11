@@ -5,7 +5,8 @@ import xbmc
 import xbmcgui
 
 from resources.lib import syncEpisodes, syncMovies
-from resources.lib.kodiUtilities import getSettingAsBool
+from resources.lib.kodiUtilities import getSettingAsBool, getString, notification
+from resources.lib.traktapi import TraktSyncError
 
 progress = xbmcgui.DialogProgress()
 logger = logging.getLogger(__name__)
@@ -88,26 +89,35 @@ class Sync:
     def sync(self) -> None:
         logger.debug("Starting synchronization with Trakt.tv")
 
-        if self.__syncCheck("movies"):
-            if self.library in ["all", "movies"]:
-                syncMovies.SyncMovies(self, progress)
-            else:
-                logger.debug("Movie sync is being skipped for this manual sync.")
-        else:
-            logger.debug("Movie sync is disabled, skipping.")
-
-        if self.__syncCheck("episodes"):
-            if self.library in ["all", "episodes"]:
-                if not (self.__syncCheck("movies") and self.IsCanceled()):
-                    syncEpisodes.SyncEpisodes(self, progress)
+        try:
+            if self.__syncCheck("movies"):
+                if self.library in ["all", "movies"]:
+                    syncMovies.SyncMovies(self, progress)
                 else:
-                    logger.debug(
-                        "Episode sync is being skipped because movie sync was canceled."
-                    )
+                    logger.debug("Movie sync is being skipped for this manual sync.")
             else:
-                logger.debug("Episode sync is being skipped for this manual sync.")
-        else:
-            logger.debug("Episode sync is disabled, skipping.")
+                logger.debug("Movie sync is disabled, skipping.")
+
+            if self.__syncCheck("episodes"):
+                if self.library in ["all", "episodes"]:
+                    if not (self.__syncCheck("movies") and self.IsCanceled()):
+                        syncEpisodes.SyncEpisodes(self, progress)
+                    else:
+                        logger.debug(
+                            "Episode sync is being skipped because movie sync was canceled."
+                        )
+                else:
+                    logger.debug("Episode sync is being skipped for this manual sync.")
+            else:
+                logger.debug("Episode sync is disabled, skipping.")
+        except TraktSyncError as exc:
+            logger.warning(f"[Sync] Trakt sync stopped: {exc}")
+            manual = self.show_progress and not self.run_silent
+            if manual:
+                progress.close()
+            if manual or self.show_notification:
+                notification(getString(32143), getString(32192))
+            return
 
         logger.debug("[Sync] Finished synchronization with Trakt.tv")
 
