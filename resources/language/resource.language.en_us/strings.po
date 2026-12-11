@@ -776,3 +776,11 @@ msgstr ""
 msgctxt "#32193"
 msgid "Updating watched status for %i of %i shows on Trakt"
 msgstr ""
+
+msgctxt "#32194"
+msgid "Trakt sync in progress"
+msgstr ""
+
+msgctxt "#32195"
+msgid "A library sync is already running. Try again when it finishes."
+msgstr ""
