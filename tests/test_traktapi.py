@@ -49,7 +49,9 @@ def episode_sync(monkeypatch):
         "__addon__",
         SimpleNamespace(
             getSetting=lambda key: settings.get(key, ""),
-            getLocalizedString=lambda key: localized[str(key)],
+            getLocalizedString=lambda key: (
+                "" if key in (32192, 32193) else localized[str(key)]
+            ),
         ),
     )
     notifications = []
@@ -58,7 +60,9 @@ def episode_sync(monkeypatch):
         "xbmcgui",
         SimpleNamespace(
             Dialog=lambda: SimpleNamespace(
-                notification=lambda _, message, *__: notifications.append(message)
+                notification=lambda title, message, *_: notifications.append(
+                    (title, message)
+                )
             ),
             Window=lambda _: SimpleNamespace(getProperty=lambda _: ""),
         ),
@@ -214,7 +218,10 @@ def test_episode_sync_batches_missing_watches_and_honors_retry_after(
             (episode,) = season["episodes"]
             assert (season["number"], episode["number"]) == (1, 1)
             assert episode["watched_at"] == "2026-12-09 12:00:00+00:00"
-    assert notifications == ["Sync started", "Sync complete"]
+    assert [message for _, message in notifications] == [
+        "Sync started",
+        "Sync complete",
+    ]
 
 
 def test_episode_sync_stops_when_a_later_watched_page_fails(episode_sync, trakt_server):
@@ -243,15 +250,41 @@ def test_episode_sync_stops_when_a_later_watched_page_fails(episode_sync, trakt_
         ("GET", "/sync/watched/shows?page=2&limit=100&extended=progress"),
     ]
     assert requests[-1][3] > requests[-2][3]
-    assert notifications == [
-        "Sync started",
-        "Trakt sync stopped. Check the Kodi log for details.",
+    assert notifications[-1] == (
+        "Trakt rate limit (HTTP 429)",
+        "Reading episode watch history failed. Try again later.",
+    )
+    assert len(notifications) == 2
+
+
+def test_episode_sync_reports_a_retry_after_longer_than_the_automatic_wait(
+    episode_sync, trakt_server
+):
+    _, notifications = episode_sync
+    api, requests, responses = trakt_server
+    path = "/sync/collection/shows?page=1&limit=100"
+    responses[path] = [(429, {"Retry-After": "381"}, {})]
+
+    Sync(api=api, library="episodes").sync()
+
+    assert [(method, target) for method, target, _, _ in requests] == [
+        ("GET", path),
     ]
+    assert notifications[-1] == (
+        "Trakt rate limit (HTTP 429)",
+        "Reading the TV collection failed. Try again in 6m 21s.",
+    )
 
 
-@pytest.mark.parametrize(("status", "attempts"), [(429, 2), (500, 1)])
+@pytest.mark.parametrize(
+    ("status", "attempts", "title", "guidance"),
+    [
+        (429, 2, "Trakt rate limit (HTTP 429)", "Try again later."),
+        (500, 1, "Trakt sync failed (HTTP 500)", "Check the Kodi log for details."),
+    ],
+)
 def test_episode_sync_stops_after_a_failed_history_batch(
-    episode_sync, trakt_server, status, attempts
+    episode_sync, trakt_server, status, attempts, title, guidance
 ):
     _, notifications = episode_sync
     api, requests, responses = trakt_server
@@ -272,10 +305,8 @@ def test_episode_sync_stops_after_a_failed_history_batch(
     assert all(
         path == "/sync/history" and payload == writes[0][1] for path, payload in writes
     )
-    assert notifications == [
-        "Sync started",
-        "Trakt sync stopped. Check the Kodi log for details.",
-    ]
+    assert notifications[-1] == (title, f"Uploading watch history failed. {guidance}")
+    assert len(notifications) == 2
 
 
 def test_trakt_object_exposes_legacy_contract():
@@ -622,12 +653,14 @@ def test_get_all_pages_follows_pagination_headers():
                 authorized=True,
                 timeout=90,
                 include_headers=True,
+                raise_sync_error=False,
             ),
             mock.call(
                 "/sync/collection/movies?page=2&limit=100",
                 authorized=True,
                 timeout=90,
                 include_headers=True,
+                raise_sync_error=False,
             ),
         ]
     )
@@ -647,6 +680,7 @@ def test_get_all_pages_merges_extra_params_into_query():
         authorized=True,
         timeout=90,
         include_headers=True,
+        raise_sync_error=False,
     )
 
 
